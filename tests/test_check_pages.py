@@ -1,7 +1,10 @@
 import datetime as dt
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import check_pages as cp
 
@@ -35,6 +38,28 @@ class Pages(unittest.TestCase):
     def test_old_page_warns(self):
         _, warnings = self.run_check(GOOD.replace("2026-10-20", "2024-01-01"), ["other.md"])
         self.assertTrue(warnings)
+
+    def test_only_links_from_other_pages_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pages = root / "pages"
+            (pages / "guide").mkdir(parents=True)
+            template = GOOD.replace("2026-10-20", dt.date.today().isoformat())
+            for name, link in [
+                ("index.md", "guide/start.md"),
+                ("guide/start.md", "../linked.md#example"),
+                ("linked.md", "#example"),
+                ("orphan.md", "./orphan.md"),
+            ]:
+                (pages / name).write_text(template.replace("other.md", link), encoding="utf-8")
+
+            output = io.StringIO()
+            with patch.object(cp, "ROOT", root), patch.object(cp, "PAGES", pages), redirect_stdout(output):
+                self.assertEqual(cp.main(), 0)
+            self.assertEqual(output.getvalue().splitlines(), [
+                f"warning: {Path('pages/orphan.md')}: no other page links here",
+                "4 pages: ok",
+            ])
 
     def test_real_pages_pass(self):
         today = dt.date.today()

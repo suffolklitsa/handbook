@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check every handbook page: front matter (title, owner, last_reviewed) and relative links. Runs in CI.
 
-Pages not reviewed in 365 days are listed as a warning, not a failure.
+Pages not reviewed in 365 days and pages with no links from other pages
+(except pages/index.md) get warnings, not failures.
 """
 from __future__ import annotations
 
@@ -26,7 +27,9 @@ def front_matter(text: str) -> dict[str, str]:
     return out
 
 
-def check(path: Path, today: dt.date) -> tuple[list[str], list[str]]:
+def check(
+    path: Path, today: dt.date, linked: set[Path] | None = None
+) -> tuple[list[str], list[str]]:
     text = path.read_text(encoding="utf-8")
     name = path.relative_to(ROOT)
     errors, warnings = [], []
@@ -42,8 +45,13 @@ def check(path: Path, today: dt.date) -> tuple[list[str], list[str]]:
     if not re.search(r"^# \S", text, re.M):
         errors.append(f"{name}: needs a '# ' heading")
     for target in re.findall(r"\]\((?!https?://|mailto:|#)([^)]+)\)", text):
-        if not (path.parent / target.split("#")[0]).exists():
+        destination = path.parent / target.split("#")[0]
+        if not destination.exists():
             errors.append(f"{name}: broken link {target}")
+        elif linked is not None:
+            resolved = destination.resolve()
+            if resolved != path.resolve():
+                linked.add(resolved)
     return errors, warnings
 
 
@@ -51,10 +59,14 @@ def main() -> int:
     today = dt.date.today()
     errors, warnings = [], []
     pages = sorted(PAGES.rglob("*.md"))
+    linked: set[Path] = set()
     for p in pages:
-        e, w = check(p, today)
+        e, w = check(p, today, linked)
         errors += e
         warnings += w
+    for p in pages:
+        if p != PAGES / "index.md" and p.resolve() not in linked:
+            warnings.append(f"{p.relative_to(ROOT)}: no other page links here")
     for line in warnings:
         print(f"warning: {line}")
     for line in errors:
